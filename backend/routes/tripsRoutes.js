@@ -143,7 +143,10 @@ router.post("/generate", async (req, res) => {
         } catch { }
 
         console.error("Errore /api/trips/generate:", err);
-        res.status(500).json({ error: "Impossibile generare l'itinerario al momento." });
+        res.status(500).json({
+            error: "Impossibile generare l'itinerario al momento.",
+            detail: process.env.NODE_ENV === "production" ? undefined : err.message,
+        });
     } finally {
         connection.release();
     }

@@ -10,6 +10,40 @@ function extractJsonText(content) {
     return "";
 }
 
+function parseModelJson(rawText) {
+    // Rimuove eventuali blocchi <think>...</think> prodotti da modelli con reasoning
+    let cleaned = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+
+    // Rimuove eventuali fence Markdown (```json ... ``` o ``` ... ```)
+    const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+    if (fenceMatch) {
+        cleaned = fenceMatch[1].trim();
+    }
+
+    const candidates = [cleaned];
+
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+        const sliced = cleaned.slice(firstBrace, lastBrace + 1);
+        if (sliced !== cleaned) candidates.push(sliced);
+        // Rimuove eventuali virgole finali non valide in JSON (es. ", }" o ", ]")
+        candidates.push(sliced.replace(/,\s*([}\]])/g, "$1"));
+    } else {
+        candidates.push(cleaned.replace(/,\s*([}\]])/g, "$1"));
+    }
+
+    for (const candidate of candidates) {
+        try {
+            return JSON.parse(candidate);
+        } catch {
+            // Prova il prossimo candidato
+        }
+    }
+
+    return null;
+}
+
 export async function generateTripWithAI({ destination, daysCount, pace, interests }) {
     const apiKey = process.env.OPENROUTER_API_KEY;
     if (!apiKey) {
@@ -47,12 +81,18 @@ Rispondi SOLO con JSON valido (nessun testo prima o dopo, nessun markdown), con 
 
 Regole:
 - Crea esattamente ${daysCount} oggetti in "days" (day_number da 1 a ${daysCount}).
+- Includi esattamente 3 tappe per giorno (mattina, pomeriggio, sera).
+- Mantieni ogni "description" concisa (1–2 frasi).
 - "time_slot" può essere solo "mattina", "pomeriggio" o "sera".
 - Non includere prezzi o budget.
 `.trim();
 
+    // Scala max_tokens con il numero di giorni per evitare JSON troncati
+    const maxTokens = Math.min(8192, Math.max(2500, daysCount * 700));
+    const timeoutMs = 45000;
+
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 25000); // 25 secondi
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     let response;
     try {
@@ -68,12 +108,13 @@ Regole:
             body: JSON.stringify({
                 model,
                 temperature: 0.7,
-                max_tokens: 1800,
+                max_tokens: maxTokens,
                 response_format: { type: "json_object" },
                 messages: [
                     {
                         role: "system",
-                        content: "Rispondi esclusivamente con JSON valido conforme allo schema richiesto.",
+                        content:
+                            "Rispondi esclusivamente con JSON valido conforme allo schema richiesto, senza testo aggiuntivo né blocchi markdown.",
                     },
                     { role: "user", content: prompt },
                 ],
@@ -81,7 +122,7 @@ Regole:
         });
     } catch (err) {
         if (err.name === "AbortError") {
-            throw new Error("Timeout: OpenRouter ha impiegato più di 25 secondi");
+            throw new Error(`Timeout: OpenRouter ha impiegato più di ${timeoutMs / 1000} secondi`);
         }
         throw err;
     } finally {
@@ -92,21 +133,34 @@ Regole:
 
     if (!response.ok) {
         const errText = await response.text();
-        throw new Error(`Errore OpenRouter (${response.status}):${errText}`);
+        throw new Error(`Errore OpenRouter (${response.status}): ${errText}`);
     }
 
     const data = await response.json();
-    const rawText = extractJsonText(data?.choices?.[0]?.message?.content);
+    const choice = data?.choices?.[0];
+    const finishReason = choice?.finish_reason;
+    const rawText = extractJsonText(choice?.message?.content);
     const tokensUsed = data?.usage?.total_tokens ?? null;
 
     if (!rawText) {
-        throw new Error("Risposta AI vuota");
+        throw new Error(
+            finishReason === "length"
+                ? "Risposta AI troncata prima di generare il JSON (limite max_tokens raggiunto)"
+                : "Risposta AI vuota"
+        );
     }
 
-    let parsed;
-    try {
-        parsed = JSON.parse(rawText);
-    } catch {
+    const parsed = parseModelJson(rawText);
+    if (!parsed) {
+        console.error(
+            `[aiPlanner] JSON non valido (model=${data?.model || model}, finish_reason=${finishReason}). Anteprima:`,
+            rawText.slice(0, 500)
+        );
+        if (finishReason === "length") {
+            throw new Error(
+                "La risposta del modello è stata troncata prima di chiudere il JSON. Riprova con meno giorni o un modello con limite token più alto."
+            );
+        }
         throw new Error("Il modello non ha restituito JSON valido");
     }
 

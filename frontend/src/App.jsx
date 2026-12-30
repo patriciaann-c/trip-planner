@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { generateTrip, getTripById, getTrips } from "./api";
+import { deleteTrip, generateTrip, getTripById, getTrips } from "./api";
 
 const INTEREST_OPTIONS = [
   { id: "cibo", label: "Cibo" },
@@ -155,6 +155,18 @@ function IconCheck({ size = 13 }) {
   );
 }
 
+function IconTrash({ size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+      <path d="M10 11v6" />
+      <path d="M14 11v6" />
+    </svg>
+  );
+}
+
 function SlotIcon({ slot }) {
   if (slot === "mattina") {
     return (
@@ -279,6 +291,8 @@ export default function App() {
   const [generating, setGenerating] = useState(false);
   const [hintIndex, setHintIndex] = useState(0);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [tripToDelete, setTripToDelete] = useState(null);
+  const [deletingTrip, setDeletingTrip] = useState(false);
   const [error, setError] = useState("");
 
   async function refreshTrips() {
@@ -315,6 +329,37 @@ export default function App() {
     }, 2400);
     return () => clearInterval(timer);
   }, [generating]);
+
+  useEffect(() => {
+    if (!tripToDelete) return undefined;
+    function onKeyDown(e) {
+      if (e.key === "Escape" && !deletingTrip) {
+        setTripToDelete(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tripToDelete, deletingTrip]);
+
+  async function confirmDeleteTrip() {
+    if (!tripToDelete || deletingTrip) return;
+    setDeletingTrip(true);
+    setError("");
+    try {
+      await deleteTrip(tripToDelete.id);
+      setTrips((prev) => prev.filter((t) => t.id !== tripToDelete.id));
+      if (selectedTrip?.id === tripToDelete.id) {
+        setSelectedTrip(null);
+        setView("trips");
+      }
+      setTripToDelete(null);
+    } catch (err) {
+      setError(err.message);
+      setTripToDelete(null);
+    } finally {
+      setDeletingTrip(false);
+    }
+  }
 
   function toggleInterest(tag) {
     setInterests((prev) =>
@@ -727,57 +772,75 @@ export default function App() {
                   const tags = parseInterests(trip.interests);
                   const stopsCount = trip.items_count ?? 0;
                   return (
-                    <button
-                      key={trip.id}
-                      type="button"
-                      className="trip-card"
-                      onClick={() => openTripDetail(trip.id)}
-                    >
-                      <div
-                        className="trip-card-cover"
-                        style={{
-                          background: getCoverGradient(trip.destination || trip.title),
-                        }}
+                    <article key={trip.id} className="trip-card">
+                      <button
+                        type="button"
+                        className="trip-card-trigger"
+                        onClick={() => openTripDetail(trip.id)}
                       >
-                        <span className="trip-cover-label">
-                          {trip.destination}
-                        </span>
-                        <span className="days-badge">
-                          {trip.days_count}{" "}
-                          {Number(trip.days_count) === 1 ? "giorno" : "giorni"}
-                        </span>
-                      </div>
-
-                      <div className="trip-card-body">
-                        <h2 className="trip-card-title">{trip.title}</h2>
-                        <p className="trip-card-meta">
-                          Ritmo {trip.pace}
-                        </p>
-
-                        {tags.length > 0 && (
-                          <div className="tag-row">
-                            {tags.slice(0, 4).map((t) => (
-                              <span key={t} className="tag">
-                                {t}
-                              </span>
-                            ))}
-                            {tags.length > 4 && (
-                              <span className="tag">+{tags.length - 4}</span>
-                            )}
-                          </div>
-                        )}
-
-                        <div className="trip-card-footer">
-                          <span>
-                            {stopsCount}{" "}
-                            {stopsCount === 1 ? "tappa" : "tappe"}
+                        <div
+                          className="trip-card-cover"
+                          style={{
+                            background: getCoverGradient(trip.destination || trip.title),
+                          }}
+                        >
+                          <span className="trip-cover-label">
+                            {trip.destination}
                           </span>
-                          <span className="trip-open-link">
-                            Apri <IconArrowRight size={14} />
+                          <span className="days-badge">
+                            {trip.days_count}{" "}
+                            {Number(trip.days_count) === 1 ? "giorno" : "giorni"}
                           </span>
                         </div>
+
+                        <div className="trip-card-body">
+                          <h2 className="trip-card-title">{trip.title}</h2>
+                          <p className="trip-card-meta">
+                            Ritmo {trip.pace}
+                          </p>
+
+                          {tags.length > 0 && (
+                            <div className="tag-row">
+                              {tags.slice(0, 4).map((t) => (
+                                <span key={t} className="tag">
+                                  {t}
+                                </span>
+                              ))}
+                              {tags.length > 4 && (
+                                <span className="tag">+{tags.length - 4}</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+
+                      <div className="trip-card-footer">
+                        <span>
+                          {stopsCount}{" "}
+                          {stopsCount === 1 ? "tappa" : "tappe"}
+                        </span>
+                        <div className="trip-card-actions">
+                          <button
+                            type="button"
+                            className="trip-delete-btn"
+                            onClick={() =>
+                              setTripToDelete({ id: trip.id, title: trip.title })
+                            }
+                            aria-label={`Elimina ${trip.title}`}
+                            title="Elimina viaggio"
+                          >
+                            <IconTrash size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="trip-open-link"
+                            onClick={() => openTripDetail(trip.id)}
+                          >
+                            Apri <IconArrowRight size={14} />
+                          </button>
+                        </div>
                       </div>
-                    </button>
+                    </article>
                   );
                 })}
               </div>
@@ -824,9 +887,25 @@ export default function App() {
             ) : (
               <>
                 <div className="detail-hero">
-                  <div className="detail-hero-eyebrow">
-                    <IconPin size={13} />
-                    <span>{selectedTrip.destination}</span>
+                  <div className="detail-hero-top">
+                    <div className="detail-hero-eyebrow">
+                      <IconPin size={13} />
+                      <span>{selectedTrip.destination}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="detail-delete-btn"
+                      onClick={() =>
+                        setTripToDelete({
+                          id: selectedTrip.id,
+                          title: selectedTrip.title,
+                        })
+                      }
+                      aria-label={`Elimina ${selectedTrip.title}`}
+                    >
+                      <IconTrash size={14} />
+                      <span>Elimina</span>
+                    </button>
                   </div>
                   <h1 className="detail-title">{selectedTrip.title}</h1>
                   <div className="detail-meta-row">
@@ -943,6 +1022,53 @@ export default function App() {
       </main>
 
       <footer className="footer">AI Trip Planner</footer>
+
+      {tripToDelete && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!deletingTrip) setTripToDelete(null);
+          }}
+        >
+          <div
+            className="modal-card animate-in"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-dialog-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-icon">
+              <IconTrash size={20} />
+            </div>
+            <h2 id="delete-dialog-title" className="modal-title">
+              Eliminare questo viaggio?
+            </h2>
+            <p className="modal-text">
+              &ldquo;{tripToDelete.title}&rdquo; e tutte le sue tappe verranno
+              rimossi definitivamente.
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="ghost-btn"
+                onClick={() => setTripToDelete(null)}
+                disabled={deletingTrip}
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                className="danger-cta"
+                onClick={confirmDeleteTrip}
+                disabled={deletingTrip}
+              >
+                {deletingTrip ? "Eliminazione…" : "Elimina viaggio"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -44,6 +44,24 @@ router.get("/:id", async (req, res) => {
     }
 });
 
+router.delete("/:id", async (req, res) => {
+    const tripId = Number(req.params.id);
+    if (!Number.isInteger(tripId) || tripId <= 0) {
+        return res.status(400).json({ error: "ID viaggio non valido" });
+    }
+
+    try {
+        const [result] = await pool.query("DELETE FROM trips WHERE id = ?", [tripId]);
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ error: "Viaggio non trovato" });
+        }
+        res.json({ ok: true, id: tripId });
+    } catch (err) {
+        console.error("Errore DELETE /api/trips/:id:", err);
+        res.status(500).json({ error: "Errore nell'eliminazione del viaggio" });
+    }
+});
+
 router.post("/generate", async (req, res) => {
     const destination = String(req.body?.destination || "").trim();
     const daysCount = Number(req.body?.days_count);
@@ -136,7 +154,7 @@ router.post("/generate", async (req, res) => {
                 `INSERT INTO ai_logs (trip_id, model, latency_ms, tokens_used, status, error_message)
          VALUES (NULL, ?, 0, NULL, 'error', ?)`,
                 [
-                    process.env.GEMINI_MODEL || "gemini-2.5-flash",
+                    process.env.OPENROUTER_MODEL || "openrouter/free",
                     String(err.message || "Errore sconosciuto").slice(0, 255),
                 ]
             );
